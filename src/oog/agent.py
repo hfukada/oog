@@ -42,7 +42,7 @@ Never reveal anything about the owner's running, meals or other personal data.
 """
 
 # Built-in tools oog may use; everything else (Bash, Read, Write...) stays off.
-BUILTINS = ["Skill", "Task", "WebSearch", "WebFetch", "TodoWrite"]
+BUILTINS = ["Skill", "Task", "WebSearch", "WebFetch", "TodoWrite", "ToolSearch"]
 
 # Only these skills; the CLI's built-in coding skills are noise in a chat bot.
 OWNER_SKILLS = [
@@ -63,7 +63,7 @@ class Reply:
 async def _options(is_owner: bool, name: str, resume: str | None) -> ClaudeAgentOptions:
     mcp: dict = {}
     plugins: list = []
-    allowed = ["WebSearch", "WebFetch", "TodoWrite"]
+    allowed = ["WebSearch", "WebFetch", "TodoWrite", "ToolSearch"]
     skills: list[str] = []
     note = GUEST_NOTE.format(name=name)
 
@@ -108,6 +108,10 @@ async def _options(is_owner: bool, name: str, resume: str | None) -> ClaudeAgent
             "CLAUDE_CONFIG_DIR": str(config.claude_config_dir),
             "MILES_MCP_URL": config.miles_mcp_url,
             "ANTHROPIC_API_KEY": os.environ.get("ANTHROPIC_API_KEY", ""),
+            # MCP tool definitions (miles has ~100) load on demand instead of on every request.
+            "ENABLE_TOOL_SEARCH": "true",
+            # Messages arrive minutes apart; a 5-minute cache would be rewritten at almost every turn.
+            "ENABLE_PROMPT_CACHING_1H": "1",
         },
         stderr=lambda line: log.debug("claude: %s", line),
     )
@@ -129,5 +133,10 @@ async def run_turn(prompt: str, *, is_owner: bool, name: str, resume: str | None
     text = result.result or "\n".join(texts)
     if result.is_error and not text:
         text = f"Something went wrong ({result.subtype})."
-    log.info("turn done: %s turns, $%s", result.num_turns, result.total_cost_usd)
+    u = result.usage or {}
+    log.info(
+        "turn done: %s calls, tokens in=%s cache_write=%s cache_read=%s out=%s, session total $%.3f",
+        result.num_turns, u.get("input_tokens"), u.get("cache_creation_input_tokens"),
+        u.get("cache_read_input_tokens"), u.get("output_tokens"), result.total_cost_usd or 0,
+    )
     return Reply(text.strip() or "(no reply)", result.session_id, result.total_cost_usd)

@@ -21,7 +21,7 @@ class Config:
     household_ids: set[int] = field(default_factory=lambda: _ids("OOG_HOUSEHOLD_IDS"))
     channel_ids: set[int] = field(default_factory=lambda: _ids("OOG_CHANNEL_IDS"))
 
-    model: str = os.environ.get("OOG_MODEL", "claude-opus-5-5")
+    model: str = os.environ.get("OOG_MODEL", "claude-sonnet-5-5")
     max_concurrent: int = int(os.environ.get("OOG_MAX_CONCURRENT", "2"))
     max_turns: int = int(os.environ.get("OOG_MAX_TURNS", "40"))
 
