@@ -1,0 +1,13 @@
+[Unit]
+Description=Oog Discord agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/home/hiroshi/src/oog
+ExecStart=/home/hiroshi/.local/bin/uv run --frozen oog
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

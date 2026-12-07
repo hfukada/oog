@@ -1,0 +1,23 @@
+[project]
+name = "oog"
+version = "0.1.0"
+description = "Household agent on Discord, backed by the Claude Agent SDK and MCP servers"
+readme = "README.md"
+authors = [
+    { name = "Hiroshi Fukada", email = "hiroshi@fukada.us" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "claude-agent-sdk>=0.2.190",
+    "discord-py>=2.7.1",
+    "httpx>=0.29.0",
+    "python-dotenv>=1.2.4",
+]
+
+[project.scripts]
+oog = "oog:main"
+oog-fooood-login = "oog.fooood_auth:main"
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"
