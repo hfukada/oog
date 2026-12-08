@@ -27,13 +27,17 @@ You are Oog, a helpful household assistant that people talk to in a private Disc
 """
 
 OWNER_NOTE = """\
-You are talking with {name}, the owner. You have their personal tools:
+You are talking with {name}, the owner.
+"""
+
+MILES_NOTE = """\
 - miles: their running record (Strava). Its skills cover analysis, plans and the training log.
-- fooood: their meal log. Log, revise and delete meals when they ask; confirm what you logged.
-  A [photo: ...] in their message is a meal photo unless they say otherwise: log it with
-  log_meal's image_url set to that link exactly as given, plus any note they wrote.
-- pacer: their running coach. For coaching (runs, workouts, races, fueling, nutrition) use the
-  pacer skill and coach from their pages in miles' notebook; combine miles and fooood data.
+- pacer: their running coach. For coaching (runs, workouts, races, fueling) use the pacer skill
+  and coach from their pages in miles' notebook.
+"""
+
+FOOOOD_NOTE = """\
+- fooood: their meal log (read it to combine eating with training; logging meals happens elsewhere).
 """
 
 GUEST_NOTE = """\
@@ -60,34 +64,43 @@ class Reply:
     cost_usd: float | None = None
 
 
-async def _options(is_owner: bool, name: str, resume: str | None) -> ClaudeAgentOptions:
+async def _options(is_owner: bool, name: str, resume: str | None, domains: set[str]) -> ClaudeAgentOptions:
+    """Only the servers this message needs: nothing connects or loads for the others."""
     mcp: dict = {}
     plugins: list = []
     allowed = ["WebSearch", "WebFetch", "TodoWrite", "ToolSearch"]
     skills: list[str] = []
     note = GUEST_NOTE.format(name=name)
+    model = config.cheap_model
 
     if is_owner:
         note = OWNER_NOTE.format(name=name)
-        allowed += ["Skill", "Task", "mcp__plugin_miles_miles__*"]
-        skills = OWNER_SKILLS
-        for path in (config.miles_plugin, config.pacer_plugin):
-            if path:
-                plugins.append({"type": "local", "path": path})
-        if token := await fooood_auth.access_token():
-            mcp["fooood"] = {
-                "type": "http",
-                "url": config.fooood_mcp_url,
-                "headers": {"Authorization": f"Bearer {token}"},
-            }
-            allowed.append("mcp__fooood__*")
-        else:
-            note += "fooood is not connected (run `uv run oog-fooood-login` on the Pi).\n"
+        if "running" in domains:
+            model = config.coach_model
+            note += MILES_NOTE
+            allowed += ["Skill", "Task", "mcp__plugin_miles_miles__*"]
+            skills = OWNER_SKILLS
+            for path in (config.miles_plugin, config.pacer_plugin):
+                if path:
+                    plugins.append({"type": "local", "path": path})
+        if "food" in domains:
+            if token := await fooood_auth.access_token():
+                mcp["fooood"] = {
+                    "type": "http",
+                    "url": config.fooood_mcp_url,
+                    "headers": {"Authorization": f"Bearer {token}"},
+                }
+                allowed.append("mcp__fooood__*")
+                note += FOOOOD_NOTE
+            else:
+                note += "fooood is not connected (run `uv run oog-fooood-login` on the Pi).\n"
+        if not domains:
+            note += "This message needs none of their personal tools; just chat.\n"
 
     today = datetime.now().astimezone().strftime("%A %Y-%m-%d %H:%M %Z")
     config.workdir.mkdir(parents=True, exist_ok=True)
     return ClaudeAgentOptions(
-        model=config.model,
+        model=model,
         system_prompt={
             "type": "preset",
             "preset": "claude_code",
@@ -117,9 +130,9 @@ async def _options(is_owner: bool, name: str, resume: str | None) -> ClaudeAgent
     )
 
 
-async def run_turn(prompt: str, *, is_owner: bool, name: str, resume: str | None) -> Reply:
+async def run_turn(prompt: str, *, is_owner: bool, name: str, resume: str | None, domains: set[str]) -> Reply:
     async with _slots:
-        options = await _options(is_owner, name, resume)
+        options = await _options(is_owner, name, resume, domains)
         texts: list[str] = []
         result: ResultMessage | None = None
         async for msg in query(prompt=prompt, options=options):

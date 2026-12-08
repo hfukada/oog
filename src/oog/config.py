@@ -21,7 +21,17 @@ class Config:
     household_ids: set[int] = field(default_factory=lambda: _ids("OOG_HOUSEHOLD_IDS"))
     channel_ids: set[int] = field(default_factory=lambda: _ids("OOG_CHANNEL_IDS"))
 
-    model: str = os.environ.get("OOG_MODEL", "claude-sonnet-5-5")
+    # Cheapest model first: routing, food and general chat. Coaching (miles + pacer) gets the stronger one.
+    cheap_model: str = os.environ.get("OOG_CHEAP_MODEL", "claude-haiku-5-5")
+    coach_model: str = os.environ.get("OOG_COACH_MODEL", os.environ.get("OOG_MODEL", "claude-sonnet-5-5"))
+
+    @property
+    def router_model(self) -> str:
+        return self.cheap_model
+
+    @property
+    def food_model(self) -> str:
+        return self.cheap_model
     max_concurrent: int = int(os.environ.get("OOG_MAX_CONCURRENT", "2"))
     max_turns: int = int(os.environ.get("OOG_MAX_TURNS", "40"))
 

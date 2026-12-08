@@ -11,7 +11,9 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import discord
 
+from . import food
 from .agent import run_turn
+from .router import route
 from .config import config
 from .store import Store
 
@@ -53,10 +55,7 @@ class Oog(discord.Client):
         log.info("logged in as %s", self.user)
 
     def _prompt(self, message: discord.Message) -> str:
-        text = message.content
-        if self.user:
-            text = text.replace(f"<@{self.user.id}>", "").replace(f"<@!{self.user.id}>", "")
-        lines = [text.strip()]
+        lines = [self._text(message)]
         for a in message.attachments:
             if a.width and a.height:  # an image
                 lines.append(f"[photo: {a.filename} {_photo_url(a)}]")
@@ -105,24 +104,55 @@ class Oog(discord.Client):
         prompt = self._prompt(message)
         if not prompt:
             return
-        _, session = self.store.get(conv_id) or (uid, None)
+        is_owner = uid in config.owner_ids
+        name = message.author.display_name
         async with target.typing():
             try:
-                reply = await run_turn(
-                    prompt,
-                    is_owner=uid in config.owner_ids,
-                    name=message.author.display_name,
-                    resume=session,
-                )
+                text = await self._answer(message, target, conv_id, prompt, is_owner, name)
             except Exception:
                 log.exception("turn failed")
-                await target.send("Oog tripped over something. Check the logs on the Pi.")
-                return
-        if reply.session_id:
-            self.store.set_session(conv_id, reply.session_id)
-        for part in _chunks(reply.text):
+                text = "Oog tripped over something. Check the logs on the Pi."
+        for part in _chunks(text):
             await target.send(part)
 
+    async def _answer(self, message, target, conv_id: int, prompt: str, is_owner: bool, name: str) -> str:
+        """Cheapest path first: a bare photo goes straight to fooood; otherwise route, then answer."""
+        photos = [_photo_url(a) for a in message.attachments if a.width and a.height]
+        note = self._text(message)
+        if not is_owner:
+            domains: set[str] = set()  # guests never get personal tools
+        elif photos and not note:
+            return await food.log_photos(photos, "")
+        else:
+            recent = await self._recent(target, message)
+            r = await route(note or "(photo only)", bool(photos), recent)
+            domains = set(r.domains)
+            if domains == {"food"}:
+                if photos and r.log_photo:
+                    return await food.log_photos(photos, note)
+                return await food.ask(prompt, name, recent)
+
+        _, session = self.store.get(conv_id) or (message.author.id, None)
+        reply = await run_turn(prompt, is_owner=is_owner, name=name, resume=session, domains=domains)
+        if reply.session_id:
+            self.store.set_session(conv_id, reply.session_id)
+        return reply.text
+
+    def _text(self, message: discord.Message) -> str:
+        text = message.content
+        if self.user:
+            text = text.replace(f"<@{self.user.id}>", "").replace(f"<@!{self.user.id}>", "")
+        return text.strip()
+
+    async def _recent(self, channel, message: discord.Message, limit: int = 8) -> str:
+        """The last few messages, oldest first: enough for the router and food path to follow up."""
+        lines = []
+        async for m in channel.history(limit=limit, before=message):
+            body = m.content.strip() or ("[photo]" if m.attachments else "")
+            if body:
+                who = "Oog" if m.author == self.user else m.author.display_name
+                lines.append(f"{who}: {body[:500]}")
+        return "\n".join(reversed(lines))
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")

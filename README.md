@@ -1,39 +1,44 @@
 # oog
 
 A household agent you talk to on Discord. Runs on the Pi (vark) so it can reach locally hosted services.
-It is the Claude Code harness ([Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk)) wired to MCP servers and plugins.
+It is the Claude Code harness ([Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk)) wired to MCP servers and plugins, behind a cheap router.
 
 ## How it works
 
+Every message takes the cheapest path that can answer it:
+
 ```
-Discord (house server: @oog → thread; DMs)
-   │ gateway websocket, outbound only
-   ▼
-oog (systemd on vark)
-   ├─ thread/DM ⇄ agent session (sqlite: state/oog.db), resumed every turn
-   ├─ one Claude Code process per turn, at most OOG_MAX_CONCURRENT at once
-   └─ per-person tools
-        owners:    miles plugin (MCP http://vark:8000/mcp) + pacer plugin + fooood MCP (OAuth)
-        household: chat + web search/fetch only
+Discord message
+ ├─ guest ─────────────────────────────► agent, Haiku, no personal tools
+ ├─ owner, photo only ─────────────────► fooood log_meal, called directly (no model on oog's side)
+ └─ owner, anything else ─► router (Haiku, 1 call) picks domains
+      ├─ food only ──► photo to log?  ─► fooood log_meal, directly
+      │                otherwise ────► Haiku + fooood's tools only (food.py)
+      ├─ running (± food) ─────────────► agent, Sonnet, miles + pacer (+ fooood)
+      └─ none ─────────────────────────► agent, Haiku, no MCP servers
 ```
 
-- **Threads.** `@oog …` in a channel opens a thread. Each thread is one session, and only the person who started it gets answers there. That keeps guests out of an owner's session.
+- **Lazy MCP.** A server connects only when the route needs it. fooood connects per food message; miles and pacer only for running. Inside the agent, tool definitions load on demand (`ENABLE_TOOL_SEARCH`).
+- **Models.** `OOG_CHEAP_MODEL` (Haiku) does routing, food and chat. `OOG_COACH_MODEL` (Sonnet) does coaching.
+- **Context.** Food answers see the last 8 Discord messages, not the agent session. Agent turns resume the thread's Claude Code session (sqlite: `state/oog.db`).
+- At most `OOG_MAX_CONCURRENT` agent processes run at once.
+- **Threads.** `@oog …` in any channel opens a thread. Each thread is one session, and only the person who started it gets answers there. `@oog` in an existing thread or forum post claims it.
 - **DMs.** A DM is one continuing session. `!new` resets it.
 - **Isolation.**
   - Claude Code runs with its own home (`state/claude`), so it never sees your `~/.claude` plugins, connectors or login.
-  - Built-in tools are limited to Skill, Task, WebSearch, WebFetch and TodoWrite. There's no Bash and no file access.
+  - Built-in tools are limited to Skill, Task, ToolSearch, WebSearch, WebFetch and TodoWrite. There's no Bash and no file access.
   - `permission_mode="dontAsk"`: any tool that isn't allowlisted is denied.
-- **Attachments.** Image and file attachments reach the agent as URLs, ready for meal logging later.
+- **Photos.** oog passes a Discord media-proxy link resized to 1568 px; fooood downloads it (Discord hosts only).
 
 ## Setup
 
 1. **Discord app.** In the Developer Portal: New Application, then Bot.
-   - Copy the token and enable the **Message Content** intent.
-   - Invite it with scopes `bot` and permissions: Send Messages, Create Public Threads, Send Messages in Threads, Read Message History, Add Reactions.
+   - Copy the token, enable the **Message Content** intent, and turn Public Bot off.
+   - Invite with scopes `bot applications.commands` and `permissions=309237763136`. That covers View Channels, Send Messages, Create Public Threads, Send Messages in Threads, Read Message History, Add Reactions, Attach Files and Embed Links.
 2. `cp .env.example .env`. Fill in `DISCORD_TOKEN`, `ANTHROPIC_API_KEY` and the user IDs.
 3. `uv sync`
 4. Connect fooood (one time): `uv run oog-fooood-login`.
-   - Open the printed URL on any device and Allow.
+   - Open the printed URL on any device, leave "write" ticked, and Allow.
    - Paste back the address of the localhost page that fails to load.
    - oog refreshes the token from then on.
 5. Run it: `uv run oog`.
@@ -47,16 +52,15 @@ oog (systemd on vark)
 
 ## Adding an MCP server
 
-- Add an entry to `mcp` in `agent.py:_options`, in the owner or household branch.
-- Allow its tools with `mcp__<name>__*`.
+- Add a domain to the router (`router.py`).
+- Attach the server in `agent.py:_options` only when that domain is routed, and allow its tools with `mcp__<name>__*`.
 - If it ships as a Claude Code plugin, add a `PLUGIN_PATH` and append it to `plugins` instead.
+- For a simple domain like food, a direct path (`food.py`) is cheaper than the agent.
 
 ## Roadmap
 
-- [ ] fooood writes over MCP, then retire fooood's own Discord bot
-  - fooood: add a `write` scope and tools `log_meal(note, image_url?, eaten_at?)`, `revise_meal`, `delete_meal`, `my_foods` CRUD. The Worker fetches the Discord CDN URL itself.
-  - oog: request scope `read write` in `oog-fooood-login`.
-  - Remove `src/discord/` and `/discord/interactions` from fooood, then unregister its slash commands.
+- [x] fooood writes over MCP (`log_meal` with `image_url`)
+- [ ] Retire fooood's own Discord bot: remove `src/discord/` and `/discord/interactions`, then unregister its slash commands and drop the `DISCORD_*` secrets
 - [ ] Todoist MCP
 - [ ] Home Assistant MCP (HA on vark:8123), probably shared with the household
 - [ ] Vacation planning
