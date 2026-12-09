@@ -57,6 +57,20 @@ Discord message
 - If it ships as a Claude Code plugin, add a `PLUGIN_PATH` and append it to `plugins` instead.
 - For a simple domain like food, a direct path (`food.py`) is cheaper than the agent.
 
+## Usage and cost
+
+Every model API call oog makes is a row in `state/oog.db`, table `api_calls`:
+- When, which turn (one Discord message), conversation and user.
+- Path: `router`, `food`, `food-photo`, `agent`, `subagent`, or `agent-background`.
+  - `agent-background` covers calls Claude Code makes without streaming them: the SDK's total for the turn minus the streamed calls.
+- Model, token counts (input, cache write, cache read, output), web searches, estimated cost, the tools the call requested, and the stop reason.
+
+Costs are estimates from the price table in `src/oog/cost.py`. fooood's own model calls (the photo estimate) are billed to fooood and aren't included.
+
+- `uv run oog-usage [days]` shows spend by day, by path and model, by tool, and the most expensive turns.
+- The views `turns` and `daily` are there for ad-hoc queries:
+  `sqlite3 state/oog.db "SELECT * FROM turns ORDER BY cost_usd DESC LIMIT 5"`
+
 ## Roadmap
 
 - [x] fooood writes over MCP (`log_meal` with `image_url`)

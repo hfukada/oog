@@ -6,6 +6,7 @@ from typing import Literal
 from anthropic import AsyncAnthropic
 from pydantic import BaseModel, Field
 
+from . import cost
 from .config import config
 
 log = logging.getLogger(__name__)
@@ -37,8 +38,10 @@ async def route(text: str, has_photo: bool, recent: str) -> Route:
         output_format=Route,
     )
     r = resp.parsed_output
+    spent = cost.record("router", config.router_model, resp.usage, stop_reason=resp.stop_reason, message_id=resp.id)
     if resp.stop_reason == "refusal" or r is None:
         log.warning("router got no route (%s); treating as general", resp.stop_reason)
         return Route(domains=[], log_photo=False)
-    log.info("route: %s log_photo=%s (in=%s out=%s)", r.domains, r.log_photo, resp.usage.input_tokens, resp.usage.output_tokens)
+    log.info("route: %s log_photo=%s (in=%s out=%s, %s)", r.domains, r.log_photo,
+             resp.usage.input_tokens, resp.usage.output_tokens, cost.fmt(spent))
     return r

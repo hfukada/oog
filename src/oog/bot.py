@@ -11,7 +11,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import discord
 
-from . import food
+from . import cost, food
 from .agent import run_turn
 from .router import route
 from .config import config
@@ -83,16 +83,20 @@ class Oog(discord.Client):
             known = self.store.get(ch.id)
             if not known:
                 # A thread or forum post oog didn't open: @oog claims it for this user.
-                if self.user not in message.mentions:
+                if not self._mentioned(message):
                     return
                 self.store.claim(ch.id, uid)
             elif known[0] != uid:
                 return
             target, conv_id = ch, ch.id
         elif isinstance(ch, discord.TextChannel):
-            if self.user not in message.mentions:
+            if not self._mentioned(message):
+                if message.role_mentions or "oog" in message.content.lower():
+                    log.info("ignored in #%s: no mention of %s (roles mentioned: %s)",
+                             ch.name, self.user, [r.name for r in message.role_mentions])
                 return
             if config.channel_ids and ch.id not in config.channel_ids:
+                log.info("ignored in #%s: not in OOG_CHANNEL_IDS", ch.name)
                 return
             title = (self._prompt(message) or "oog")[:90]
             thread = await message.create_thread(name=title, auto_archive_duration=1440)
@@ -106,6 +110,7 @@ class Oog(discord.Client):
             return
         is_owner = uid in config.owner_ids
         name = message.author.display_name
+        cost.start_turn(conv_id, uid)  # every model call below is tagged with this turn
         async with target.typing():
             try:
                 text = await self._answer(message, target, conv_id, prompt, is_owner, name)
@@ -138,10 +143,19 @@ class Oog(discord.Client):
             self.store.set_session(conv_id, reply.session_id)
         return reply.text
 
+    def _mentioned(self, message: discord.Message) -> bool:
+        """@oog the user, or @oog the role Discord made for the bot (autocomplete often picks the role)."""
+        if self.user in message.mentions:
+            return True
+        own_role = message.guild.self_role if message.guild else None
+        return own_role is not None and own_role in message.role_mentions
+
     def _text(self, message: discord.Message) -> str:
         text = message.content
         if self.user:
             text = text.replace(f"<@{self.user.id}>", "").replace(f"<@!{self.user.id}>", "")
+        if message.guild and message.guild.self_role:
+            text = text.replace(f"<@&{message.guild.self_role.id}>", "")
         return text.strip()
 
     async def _recent(self, channel, message: discord.Message, limit: int = 8) -> str:

@@ -10,11 +10,12 @@ from claude_agent_sdk import (
     AssistantMessage,
     ClaudeAgentOptions,
     ResultMessage,
+    StreamEvent,
     TextBlock,
     query,
 )
 
-from . import fooood_auth
+from . import cost, fooood_auth
 from .config import config
 
 log = logging.getLogger(__name__)
@@ -127,7 +128,34 @@ async def _options(is_owner: bool, name: str, resume: str | None, domains: set[s
             "ENABLE_PROMPT_CACHING_1H": "1",
         },
         stderr=lambda line: log.debug("claude: %s", line),
+        include_partial_messages=True,  # stream events carry each API call's final usage, for the ledger
     )
+
+
+class _Calls:
+    """Turns the agent's stream events into ledger rows, one per API call.
+    Keyed by parent_tool_use_id: the main agent and each subagent have one call in flight at a time."""
+
+    def __init__(self) -> None:
+        self.open: dict[str | None, dict] = {}
+        self.cost = 0.0
+
+    def event(self, ev: StreamEvent) -> None:
+        e, key = ev.event, ev.parent_tool_use_id
+        kind = e.get("type")
+        if kind == "message_start":
+            m = e.get("message", {})
+            self.open[key] = {"id": m.get("id"), "model": m.get("model"), "tools": []}
+        elif kind == "content_block_start" and key in self.open:
+            block = e.get("content_block", {})
+            if block.get("type") in ("tool_use", "server_tool_use", "mcp_tool_use"):
+                self.open[key]["tools"].append(block.get("name", "?"))
+        elif kind == "message_delta" and key in self.open:
+            c = self.open.pop(key)
+            self.cost += cost.record(
+                "subagent" if key else "agent", c["model"], e.get("usage"), tools=c["tools"],
+                stop_reason=e.get("delta", {}).get("stop_reason"), message_id=c["id"], session_id=ev.session_id,
+            ) or 0.0
 
 
 async def run_turn(prompt: str, *, is_owner: bool, name: str, resume: str | None, domains: set[str]) -> Reply:
@@ -135,8 +163,11 @@ async def run_turn(prompt: str, *, is_owner: bool, name: str, resume: str | None
         options = await _options(is_owner, name, resume, domains)
         texts: list[str] = []
         result: ResultMessage | None = None
+        calls = _Calls()
         async for msg in query(prompt=prompt, options=options):
-            if isinstance(msg, AssistantMessage) and msg.parent_tool_use_id is None:
+            if isinstance(msg, StreamEvent):
+                calls.event(msg)
+            elif isinstance(msg, AssistantMessage) and msg.parent_tool_use_id is None:
                 texts = [b.text for b in msg.content if isinstance(b, TextBlock)] or texts
             elif isinstance(msg, ResultMessage):
                 result = msg
@@ -146,10 +177,13 @@ async def run_turn(prompt: str, *, is_owner: bool, name: str, resume: str | None
     text = result.result or "\n".join(texts)
     if result.is_error and not text:
         text = f"Something went wrong ({result.subtype})."
-    u = result.usage or {}
-    log.info(
-        "turn done: %s calls, tokens in=%s cache_write=%s cache_read=%s out=%s, session total $%.3f",
-        result.num_turns, u.get("input_tokens"), u.get("cache_creation_input_tokens"),
-        u.get("cache_read_input_tokens"), u.get("output_tokens"), result.total_cost_usd or 0,
-    )
-    return Reply(text.strip() or "(no reply)", result.session_id, result.total_cost_usd)
+    # Claude Code also makes calls it doesn't stream (background work, web search): the SDK's
+    # total for the turn minus the streamed calls, as one row.
+    sdk_cost = cost.session_delta(resume, result.session_id, result.total_cost_usd)
+    turn_cost = calls.cost
+    if sdk_cost is not None and sdk_cost - calls.cost > 0.00005:
+        cost.record("agent-background", ",".join(result.model_usage or {}) or None,
+                    cost_usd=sdk_cost - calls.cost, session_id=result.session_id)
+        turn_cost = sdk_cost
+    log.info("turn done (%s): %s calls, %s", options.model, result.num_turns, cost.fmt(turn_cost))
+    return Reply(text.strip() or "(no reply)", result.session_id, turn_cost)

@@ -16,7 +16,7 @@ from anthropic.lib.tools.mcp import async_mcp_tool
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from . import fooood_auth
+from . import cost, fooood_auth
 from .config import config
 
 log = logging.getLogger(__name__)
@@ -77,6 +77,8 @@ async def log_photos(photo_urls: list[str], note: str) -> str:
                 if note and i == 0:
                     args["note"] = note
                 res = await session.call_tool("log_meal", args)
+                # No model call on oog's side; fooood's own estimate isn't visible here (cost NULL).
+                cost.record("food-photo", None, tools=["log_meal"])
                 body = json.loads(res.content[0].text) if res.content else {}
                 if res.isError:
                     out.append(f"Couldn't log that photo: {body.get('error', 'unknown error')}")
@@ -102,10 +104,19 @@ async def ask(prompt: str, name: str, recent: str) -> str:
                 tools=tools,
                 messages=[{"role": "user", "content": content}],
             )
-            final = await runner.until_done()
+            final, calls, spent, tin, tout = None, 0, 0.0, 0, 0
+            async for final in runner:  # one item per API call; tools run between them
+                calls += 1
+                tools = [b.name for b in final.content if b.type == "tool_use"]
+                spent += cost.record("food", config.food_model, final.usage, tools=tools,
+                                     stop_reason=final.stop_reason, message_id=final.id) or 0.0
+                tin += final.usage.input_tokens
+                tout += final.usage.output_tokens
     except NotConnected:
         return NOT_CONNECTED
-    log.info("food answer: stop=%s in=%s out=%s", final.stop_reason, final.usage.input_tokens, final.usage.output_tokens)
+    if final is None:
+        return "(no reply)"
+    log.info("food answer: stop=%s, %s calls, in=%s out=%s, %s", final.stop_reason, calls, tin, tout, cost.fmt(spent))
     if final.stop_reason == "refusal":
         return "I can't help with that one."
     text = "\n".join(b.text for b in final.content if b.type == "text").strip()
