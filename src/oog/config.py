@@ -40,6 +40,7 @@ class Config:
     miles_mcp_url: str = os.environ.get("MILES_MCP_URL", "http://vark:8000/mcp")
     miles_plugin: str = os.environ.get("MILES_PLUGIN_PATH", "")
     pacer_plugin: str = os.environ.get("PACER_PLUGIN_PATH", "")
+    house_browser_mcp_url: str = os.environ.get("HOUSE_BROWSER_MCP_URL", "http://vark:8010/mcp")
     fooood_mcp_url: str = os.environ.get("FOOOOD_MCP_URL", "https://fooood.oog.fukada.us/mcp")
 
     @property

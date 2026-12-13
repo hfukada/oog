@@ -16,13 +16,15 @@ SYSTEM = """\
 You route messages for Oog, a household assistant on Discord. Decide which data the reply needs.
 - "food": meals, eating, nutrition, calories, macros, the meal log, a photo of food.
 - "running": runs, workouts, races, training plans, coaching, Strava, fueling for training.
-A message can need both (e.g. "am I eating enough for this week's mileage?") or neither (general chat).
+- "house": house hunting: apartments or houses for sale, SUUMO listings, the shortlist, liked/rejected
+  listings, target stations, scoring weights, budget, scraping new listings.
+A message can need several (e.g. "am I eating enough for this week's mileage?") or none (general chat).
 Use the recent conversation to resolve follow-ups like "and yesterday?".
 """
 
 
 class Route(BaseModel):
-    domains: list[Literal["food", "running"]] = Field(description="Data the reply needs; empty for general chat")
+    domains: list[Literal["food", "running", "house"]] = Field(description="Data the reply needs; empty for general chat")
     log_photo: bool = Field(description="True if a photo is attached and the person wants it logged as a meal "
                                         "(the default for a food photo), False if they ask something else about it")
 

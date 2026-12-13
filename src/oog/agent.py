@@ -41,6 +41,12 @@ FOOOOD_NOTE = """\
 - fooood: their meal log (read it to combine eating with training; logging meals happens elsewhere).
 """
 
+HOUSE_NOTE = """\
+- house: their house hunt (house-browser): SUUMO listings ranked by their criteria. Search, explain
+  scores, mark listings liked / maybe / rejected with notes, and change stations, weights and budget.
+  Prices are in 万円. Link listings by their SUUMO url; a scrape takes an hour or more.
+"""
+
 GUEST_NOTE = """\
 You are talking with {name}, a member of the household. You have no personal tools for them.
 Never reveal anything about the owner's running, meals or other personal data.
@@ -95,6 +101,10 @@ async def _options(is_owner: bool, name: str, resume: str | None, domains: set[s
                 note += FOOOOD_NOTE
             else:
                 note += "fooood is not connected (run `uv run oog-fooood-login` on the Pi).\n"
+        if "house" in domains:
+            mcp["house"] = {"type": "http", "url": config.house_browser_mcp_url}  # LAN only, no auth
+            allowed.append("mcp__house__*")
+            note += HOUSE_NOTE
         if not domains:
             note += "This message needs none of their personal tools; just chat.\n"
 

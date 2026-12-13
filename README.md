@@ -15,10 +15,11 @@ Discord message
       ├─ food only ──► photo to log?  ─► fooood log_meal, directly
       │                otherwise ────► Haiku + fooood's tools only (food.py)
       ├─ running (± food) ─────────────► agent, Sonnet, miles + pacer (+ fooood)
+      ├─ house ────────────────────────► agent, Haiku, house-browser (vark:8010)
       └─ none ─────────────────────────► agent, Haiku, no MCP servers
 ```
 
-- **Lazy MCP.** A server connects only when the route needs it. fooood connects per food message; miles and pacer only for running. Inside the agent, tool definitions load on demand (`ENABLE_TOOL_SEARCH`).
+- **Lazy MCP.** A server connects only when the route needs it. fooood connects per food message; miles and pacer only for running; house-browser only for house hunting. Inside the agent, tool definitions load on demand (`ENABLE_TOOL_SEARCH`).
 - **Models.** `OOG_CHEAP_MODEL` (Haiku) does routing, food and chat. `OOG_COACH_MODEL` (Sonnet) does coaching.
 - **Context.** Food answers see the last 8 Discord messages, not the agent session. Agent turns resume the thread's Claude Code session (sqlite: `state/oog.db`).
 - At most `OOG_MAX_CONCURRENT` agent processes run at once.
