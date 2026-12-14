@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS api_calls (
     turn_id TEXT,                  -- one Discord message; groups every call made to answer it
     conversation_id INTEGER,       -- thread or DM channel
     user_id INTEGER,
-    path TEXT NOT NULL,            -- router | food | food-photo | agent | subagent | agent-background
+    path TEXT NOT NULL,            -- router | food | food-photo | agent | subagent | agent-background | schedule-parse
     model TEXT,
     input_tokens INTEGER,
     cache_write_tokens INTEGER,

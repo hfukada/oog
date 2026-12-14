@@ -3,9 +3,11 @@
 - @oog in a channel opens a thread. The thread is one agent session and belongs to
   whoever started it; oog answers only them there (so nobody reads another's session).
 - A DM is one continuing session. `!new` starts it fresh.
+- `!schedule` (owners) runs prompts on a schedule, each run in a new thread (schedule.py).
 - Only owners and household members are answered; only owners get personal tools.
 """
 
+import asyncio
 import logging
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -15,6 +17,7 @@ from . import cost, food
 from .agent import run_turn
 from .router import route
 from .config import config
+from .schedule import Scheduler
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -50,6 +53,10 @@ class Oog(discord.Client):
         intents.message_content = True
         super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         self.store = Store()
+        self.scheduler = Scheduler(self, self.store)
+
+    async def setup_hook(self) -> None:
+        self._schedule_loop = asyncio.create_task(self.scheduler.loop())
 
     async def on_ready(self) -> None:
         log.info("logged in as %s", self.user)
@@ -71,6 +78,9 @@ class Oog(discord.Client):
             return
 
         ch = message.channel
+        if message.content.lstrip().lower().startswith("!schedule"):
+            await self._schedule_command(message)
+            return
         if isinstance(ch, discord.DMChannel):
             if message.content.strip() == "!new":
                 self.store.reset(ch.id)
@@ -119,6 +129,23 @@ class Oog(discord.Client):
                 text = "Oog tripped over something. Check the logs on the Pi."
         for part in _chunks(text):
             await target.send(part)
+
+    async def _schedule_command(self, message: discord.Message) -> None:
+        ch = message.channel
+        if message.author.id not in config.owner_ids:
+            return
+        if isinstance(ch, discord.TextChannel) and config.channel_ids and ch.id not in config.channel_ids:
+            return
+        cost.start_turn(ch.id, message.author.id)
+        try:
+            text = await self.scheduler.command(message, message.content.lstrip()[len("!schedule"):])
+        except ValueError as e:
+            text = f"{e}."
+        except Exception:
+            log.exception("!schedule failed")
+            text = "Oog tripped over something. Check the logs on the Pi."
+        for part in _chunks(text):
+            await ch.send(part)
 
     async def _answer(self, message, target, conv_id: int, prompt: str, is_owner: bool, name: str) -> str:
         """Cheapest path first: a bare photo goes straight to fooood; otherwise route, then answer."""

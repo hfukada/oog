@@ -29,6 +29,7 @@ Discord message
   - Claude Code runs with its own home (`state/claude`), so it never sees your `~/.claude` plugins, connectors or login.
   - Built-in tools are limited to Skill, Task, ToolSearch, WebSearch, WebFetch and TodoWrite. There's no Bash and no file access.
   - `permission_mode="dontAsk"`: any tool that isn't allowlisted is denied.
+- **Schedules.** `!schedule` (owners) runs a prompt on a recurrence and posts each run in a new thread; replies there continue that run's session. See below.
 - **Photos.** oog passes a Discord media-proxy link resized to 1568 px; fooood downloads it (Discord hosts only).
 
 ## Setup
@@ -51,6 +52,23 @@ Discord message
    journalctl --user -u oog -f
    ```
 
+## Schedules
+
+Type these in any channel oog answers in (or a DM). Quotes can be straight or curly.
+
+- `!schedule <name> "<when>" "<prompt>"`: create one, or replace a schedule with the same name. It posts in this channel (a thread's parent if typed in a thread).
+  - `!schedule coach "every day at 7a" "today's workout and my objectives for the week"`
+  - `!schedule house "every day at 8p" "new listings I haven't looked at yet: the best unmarked ones, newest first"`
+- `!schedule list`, `!schedule run <name>` (run it now), `!schedule remove <name>`, `!schedule rename <name> <new>`
+- `!schedule edit <name> when|prompt|name "<value>"`; `!schedule edit <name> here` moves its posts to this channel.
+
+How it works:
+- `<when>` is plain English. Haiku turns it into an RFC 5545 RRULE, and the reply shows the next three runs so you can check it.
+- Times use the Pi's local clock. With no time given ("Tuesdays", "every other day"), the current hour is used.
+- Each run is routed like a normal message (coaching gets Sonnet + pacer), told that nobody is waiting, and given the time of the previous run.
+- In a channel, each run posts `⏰ name` and starts a thread under it. In a DM, it sends plain messages and leaves the DM's session alone.
+- Stored in `state/oog.db`, table `schedules`. A run missed while oog was down still happens if it's under an hour late; otherwise it's skipped.
+
 ## Adding an MCP server
 
 - Add a domain to the router (`router.py`).
@@ -62,7 +80,7 @@ Discord message
 
 Every model API call oog makes is a row in `state/oog.db`, table `api_calls`:
 - When, which turn (one Discord message), conversation and user.
-- Path: `router`, `food`, `food-photo`, `agent`, `subagent`, or `agent-background`.
+- Path: `router`, `food`, `food-photo`, `agent`, `subagent`, `agent-background`, or `schedule-parse`.
   - `agent-background` covers calls Claude Code makes without streaming them: the SDK's total for the turn minus the streamed calls.
 - Model, token counts (input, cache write, cache read, output), web searches, estimated cost, the tools the call requested, and the stop reason.
 
@@ -79,4 +97,4 @@ Costs are estimates from the price table in `src/oog/cost.py`. fooood's own mode
 - [ ] Todoist MCP
 - [ ] Home Assistant MCP (HA on vark:8123), probably shared with the household
 - [ ] Vacation planning
-- [ ] Scheduled check-ins (e.g. a morning pacer note) posted to a channel
+- [x] Scheduled check-ins (`!schedule`)
