@@ -3,17 +3,19 @@
 - @oog in a channel opens a thread. The thread is one agent session and belongs to
   whoever started it; oog answers only them there (so nobody reads another's session).
 - A DM is one continuing session. `!new` starts it fresh.
+- `!cost [days]` (owners) posts a chart of API spend per day by usage.
 - `!schedule` (owners) runs prompts on a schedule, each run in a new thread (schedule.py).
 - Only owners and household members are answered; only owners get personal tools.
 """
 
 import asyncio
+import io
 import logging
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import discord
 
-from . import cost, food
+from . import cost, cost_chart, food
 from .agent import run_turn
 from .router import route
 from .config import config
@@ -78,6 +80,9 @@ class Oog(discord.Client):
             return
 
         ch = message.channel
+        if message.content.strip().lower().split(" ")[0] == "!cost" and uid in config.owner_ids:
+            await self._cost_command(message)
+            return
         if message.content.lstrip().lower().startswith("!schedule"):
             await self._schedule_command(message)
             return
@@ -130,13 +135,28 @@ class Oog(discord.Client):
         for part in _chunks(text):
             await target.send(part)
 
+    async def _cost_command(self, message: discord.Message) -> None:
+        """`!cost [days]`: spend per day by usage, as a chart (owners only)."""
+        ch = message.channel
+        if isinstance(ch, discord.TextChannel) and config.channel_ids and ch.id not in config.channel_ids:
+            return
+        arg = message.content.split()[1:]
+        days = max(1, min(int(arg[0]), 90)) if arg and arg[0].isdigit() else 14
+        try:
+            text, png = await asyncio.to_thread(cost_chart.report, days)
+        except Exception:
+            log.exception("!cost failed")
+            await ch.send("Oog tripped over something. Check the logs on the Pi.")
+            return
+        await ch.send(text, file=discord.File(io.BytesIO(png), filename="oog-cost.png"))
+
     async def _schedule_command(self, message: discord.Message) -> None:
         ch = message.channel
         if message.author.id not in config.owner_ids:
             return
         if isinstance(ch, discord.TextChannel) and config.channel_ids and ch.id not in config.channel_ids:
             return
-        cost.start_turn(ch.id, message.author.id)
+        cost.start_turn(ch.id, message.author.id).category = "other"
         try:
             text = await self.scheduler.command(message, message.content.lstrip()[len("!schedule"):])
         except ValueError as e:
@@ -153,12 +173,15 @@ class Oog(discord.Client):
         note = self._text(message)
         if not is_owner:
             domains: set[str] = set()  # guests never get personal tools
+            cost.set_category("chat")
         elif photos and not note:
+            cost.set_category("food")
             return await food.log_photos(photos, "")
         else:
             recent = await self._recent(target, message)
             r = await route(note or "(photo only)", bool(photos), recent)
             domains = set(r.domains)
+            cost.set_category(cost.category_for(domains))
             if domains == {"food"}:
                 if photos and r.log_photo:
                     return await food.log_photos(photos, note)

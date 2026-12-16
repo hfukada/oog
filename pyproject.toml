@@ -12,6 +12,7 @@ dependencies = [
     "claude-agent-sdk>=0.2.190",
     "discord-py>=2.7.1",
     "httpx>=0.29.0",
+    "matplotlib>=3.11.2",
     "python-dateutil>=4.0.0",
     "python-dotenv>=1.2.4",
 ]

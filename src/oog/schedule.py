@@ -321,6 +321,7 @@ class Scheduler:
 
     async def _answer(self, s: Schedule, target, previous: datetime | None) -> str:
         r = await route(s.prompt, False, "")
+        cost.set_category(cost.category_for(r.domains))
         last = _fmt(previous)
         prompt = (
             f"[Scheduled check-in \"{s.name}\" ({s.when_text}). Nobody is waiting on a reply: deliver the "

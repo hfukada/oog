@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS api_calls (
     tools TEXT,                    -- tools this response called, comma-separated
     stop_reason TEXT,
     message_id TEXT,
-    session_id TEXT
+    session_id TEXT,
+    category TEXT                  -- what the turn was for: running | house | food | chat | other
 );
 CREATE INDEX IF NOT EXISTS api_calls_ts ON api_calls (ts);
 CREATE INDEX IF NOT EXISTS api_calls_turn ON api_calls (turn_id);
@@ -78,6 +79,7 @@ class Turn:
     conversation_id: int | None = None
     user_id: int | None = None
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    category: str | None = None
 
 
 current: contextvars.ContextVar[Turn | None] = contextvars.ContextVar("turn", default=None)
@@ -90,6 +92,9 @@ def _conn() -> sqlite3.Connection:
     if _db is None:
         config.state_dir.mkdir(parents=True, exist_ok=True)
         _db = sqlite3.connect(config.state_dir / "oog.db")
+        if _db.execute("SELECT 1 FROM sqlite_master WHERE name = 'api_calls'").fetchone() and not any(
+                c[1] == "category" for c in _db.execute("PRAGMA table_info(api_calls)")):
+            _db.execute("ALTER TABLE api_calls ADD COLUMN category TEXT")  # ledgers from before categories
         _db.executescript(SCHEMA)
         _db.execute("DROP TABLE IF EXISTS spend_by_day")  # replaced by api_calls
         _db.commit()
@@ -100,6 +105,31 @@ def start_turn(conversation_id: int, user_id: int) -> Turn:
     t = Turn(conversation_id, user_id)
     current.set(t)
     return t
+
+
+CATEGORIES = ["running", "house", "food", "chat", "other"]  # chart order; the costliest first
+
+
+def category_for(domains: set[str] | list[str]) -> str:
+    """One category per turn: the domain that drives its cost (running uses the stronger model)."""
+    for c in ("running", "house", "food"):
+        if c in domains:
+            return c
+    return "chat"
+
+
+def set_category(category: str) -> None:
+    """Tag the current turn, including calls already recorded for it (the router runs before the decision)."""
+    t = current.get()
+    if t is None:
+        return
+    t.category = category
+    try:
+        db = _conn()
+        db.execute("UPDATE api_calls SET category = ? WHERE turn_id = ?", (category, t.id))
+        db.commit()
+    except Exception:
+        log.exception("usage ledger update failed")
 
 
 def _get(u: Any, key: str) -> int:
@@ -150,7 +180,7 @@ def record(
         db.execute(
             "INSERT INTO api_calls (ts, turn_id, conversation_id, user_id, path, model, input_tokens,"
             " cache_write_tokens, cache_read_tokens, output_tokens, web_searches, cost_usd, tools,"
-            " stop_reason, message_id, session_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " stop_reason, message_id, session_id, category) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 t.id if t else None, t.conversation_id if t else None, t.user_id if t else None,
@@ -159,6 +189,7 @@ def record(
                    _get(usage, "cache_read_input_tokens"), _get(usage, "output_tokens"), _searches(usage))
                   if usage is not None else (None,) * 5),
                 cost_usd, ",".join(tools or []) or None, stop_reason, message_id, session_id,
+                t.category if t else None,
             ),
         )
         db.commit()

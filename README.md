@@ -86,6 +86,8 @@ Every model API call oog makes is a row in `state/oog.db`, table `api_calls`:
 
 Costs are estimates from the price table in `src/oog/cost.py`. fooood's own model calls (the photo estimate) are billed to fooood and aren't included.
 
+- `!cost [days]` in Discord (owners; default 14, max 90) posts a stacked bar chart of spend per day by usage category, with totals per category.
+  - Category is tagged per turn at routing: `running`, `house`, `food`, `chat`, or `other` (`!schedule` parsing). Rows from before the `category` column are classified from their tools and models.
 - `uv run oog-usage [days]` shows spend by day, by path and model, by tool, and the most expensive turns.
 - The views `turns` and `daily` are there for ad-hoc queries:
   `sqlite3 state/oog.db "SELECT * FROM turns ORDER BY cost_usd DESC LIMIT 5"`
